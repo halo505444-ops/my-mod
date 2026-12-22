@@ -4,13 +4,13 @@ static NSString *const kModImageURL = @"https://raw.githubusercontent.com/halo50
 static NSString *const kModImageLocalPath = @"/Library/Application Support/my-mod/MAMAHALAKAKO.PNG";
 static NSInteger const kModBannerTag = 987654;
 
-@interface ModUltraBannerManager : NSObject
+@interface ModGlobalBannerManager : NSObject
 + (void)startObserving;
 + (void)ensureBannerOnWindow:(UIWindow *)window;
 + (void)ensureBannerOnAllWindows;
 @end
 
-@implementation ModUltraBannerManager
+@implementation ModGlobalBannerManager
 
 + (UIImage *)loadModImage {
     static UIImage *cachedImage = nil;
@@ -40,7 +40,6 @@ static NSInteger const kModBannerTag = 987654;
     imageView.translatesAutoresizingMaskIntoConstraints = NO;
     imageView.contentMode = UIViewContentModeScaleAspectFit;
 
-    // پشتی شەفاف و بێ ڕێگری لە دەستلێدان
     imageView.backgroundColor = [UIColor clearColor];
     imageView.opaque = NO;
     imageView.layer.backgroundColor = [UIColor clearColor].CGColor;
@@ -134,7 +133,6 @@ static NSInteger const kModBannerTag = 987654;
 
     [self ensureBannerOnAllWindows];
 
-    // پشکنینی دووبارە بۆ ئەو پەنجەرانەی دواتر دروست دەبن یان نوێ دەکرێنەوە
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self ensureBannerOnAllWindows];
     });
@@ -146,30 +144,30 @@ static NSInteger const kModBannerTag = 987654;
 
 - (instancetype)initWithFrame:(CGRect)frame {
     UIWindow *window = %orig;
-    [ModUltraBannerManager ensureBannerOnWindow:window];
+    [ModGlobalBannerManager ensureBannerOnWindow:window];
     return window;
 }
 
 - (instancetype)initWithWindowScene:(UIWindowScene *)windowScene API_AVAILABLE(ios(13.0)) {
     UIWindow *window = %orig;
-    [ModUltraBannerManager ensureBannerOnWindow:window];
+    [ModGlobalBannerManager ensureBannerOnWindow:window];
     return window;
 }
 
 - (void)makeKeyAndVisible {
     %orig;
-    [ModUltraBannerManager ensureBannerOnWindow:self];
+    [ModGlobalBannerManager ensureBannerOnWindow:self];
 }
 
 - (void)becomeKeyWindow {
     %orig;
-    [ModUltraBannerManager ensureBannerOnWindow:self];
+    [ModGlobalBannerManager ensureBannerOnWindow:self];
 }
 
 - (void)setHidden:(BOOL)hidden {
     %orig;
     if (!hidden) {
-        [ModUltraBannerManager ensureBannerOnWindow:self];
+        [ModGlobalBannerManager ensureBannerOnWindow:self];
     }
 }
 
@@ -186,7 +184,7 @@ static NSInteger const kModBannerTag = 987654;
 %end
 
 %ctor {
-    NSLog(@"[my-mod] Ultra global mod.xm loaded");
+    NSLog(@"[my-mod] Global mod.xm loaded");
     %init;
-    [ModUltraBannerManager startObserving];
+    [ModGlobalBannerManager startObserving];
 }
