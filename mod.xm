@@ -1,22 +1,31 @@
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
 
 static NSString *const kModImageURL = @"https://raw.githubusercontent.com/halo505444-ops/my-mod/main/MAMAHALAKAKO.PNG";
 static NSString *const kModImageLocalPath = @"/Library/Application Support/my-mod/MAMAHALAKAKO.PNG";
 static NSInteger const kModBannerTag = 987654;
 
-@interface ModGlobalBannerManager : NSObject
-+ (void)startObserving;
-+ (void)ensureBannerOnWindow:(UIWindow *)window;
-+ (void)ensureBannerOnAllWindows;
+static IMP gOrigInitWithFrame = NULL;
+static IMP gOrigInitWithScene = NULL;
+static IMP gOrigMakeKeyAndVisible = NULL;
+static IMP gOrigBecomeKeyWindow = NULL;
+static IMP gOrigSetHidden = NULL;
+static IMP gOrigDidAddSubview = NULL;
+
+@interface ModRuntimeBanner : NSObject
++ (void)start;
++ (void)attachToWindow:(UIWindow *)window;
++ (void)attachToAllWindows;
 @end
 
-@implementation ModGlobalBannerManager
+@implementation ModRuntimeBanner
 
-+ (UIImage *)loadModImage {
-    static UIImage *cachedImage = nil;
++ (UIImage *)cachedImage {
+    static UIImage *img = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        UIImage *img = [UIImage imageWithContentsOfFile:kModImageLocalPath];
+        img = [UIImage imageWithContentsOfFile:kModImageLocalPath];
         if (!img) {
             img = [UIImage imageNamed:@"MAMAHALAKAKO"];
         }
@@ -29,17 +38,18 @@ static NSInteger const kModBannerTag = 987654;
                 }
             }
         }
-        cachedImage = img;
     });
-    return cachedImage;
+    return img;
 }
 
-+ (UIImageView *)buildBannerViewWithImage:(UIImage *)image forWindow:(UIWindow *)window {
++ (void)addBannerView:(UIImage *)image toWindow:(UIWindow *)window {
+    if (!image || !window) return;
+    if ([window viewWithTag:kModBannerTag]) return;
+
     UIImageView *imageView = [[UIImageView alloc] initWithImage:image];
     imageView.tag = kModBannerTag;
     imageView.translatesAutoresizingMaskIntoConstraints = NO;
     imageView.contentMode = UIViewContentModeScaleAspectFit;
-
     imageView.backgroundColor = [UIColor clearColor];
     imageView.opaque = NO;
     imageView.layer.backgroundColor = [UIColor clearColor].CGColor;
@@ -47,6 +57,7 @@ static NSInteger const kModBannerTag = 987654;
 
     [window addSubview:imageView];
     window.clipsToBounds = NO;
+    [window bringSubviewToFront:imageView];
 
     CGFloat topInset = 0;
     if (@available(iOS 11.0, *)) {
@@ -64,11 +75,9 @@ static NSInteger const kModBannerTag = 987654;
         [imageView.widthAnchor constraintEqualToConstant:width],
         [imageView.heightAnchor constraintEqualToConstant:height]
     ]];
-
-    return imageView;
 }
 
-+ (void)ensureBannerOnWindow:(UIWindow *)window {
++ (void)attachToWindow:(UIWindow *)window {
     if (!window || ![window isKindOfClass:[UIWindow class]]) return;
     if (CGRectGetWidth(window.bounds) < 50 || CGRectGetHeight(window.bounds) < 50) return;
 
@@ -81,98 +90,94 @@ static NSInteger const kModBannerTag = 987654;
             return;
         }
 
-        UIImage *cached = [self loadModImage];
-        if (cached) {
-            UIImageView *view = [self buildBannerViewWithImage:cached forWindow:window];
-            [window bringSubviewToFront:view];
+        UIImage *img = [self cachedImage];
+        if (img) {
+            [self addBannerView:img toWindow:window];
             return;
         }
 
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            UIImage *downloaded = [self loadModImage];
-            if (!downloaded) return;
+            UIImage *loaded = [self cachedImage];
+            if (!loaded) return;
             dispatch_async(dispatch_get_main_queue(), ^{
-                if ([window viewWithTag:kModBannerTag]) return;
-                UIImageView *view = [self buildBannerViewWithImage:downloaded forWindow:window];
-                [window bringSubviewToFront:view];
+                [self addBannerView:loaded toWindow:window];
             });
         });
     });
 }
 
-+ (void)ensureBannerOnAllWindows {
++ (void)attachToAllWindows {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (@available(iOS 13.0, *)) {
             for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
                 if ([scene isKindOfClass:[UIWindowScene class]]) {
                     for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                        [self ensureBannerOnWindow:w];
+                        [self attachToWindow:w];
                     }
                 }
             }
         }
         for (UIWindow *w in [UIApplication sharedApplication].windows) {
-            [self ensureBannerOnWindow:w];
+            [self attachToWindow:w];
         }
     });
 }
 
-+ (void)handleWindowNotification:(NSNotification *)note {
++ (void)onNotify:(NSNotification *)note {
     if ([note.object isKindOfClass:[UIWindow class]]) {
-        [self ensureBannerOnWindow:note.object];
+        [self attachToWindow:note.object];
     } else {
-        [self ensureBannerOnAllWindows];
+        [self attachToAllWindows];
     }
 }
 
-+ (void)startObserving {
-    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    [center addObserver:self selector:@selector(handleWindowNotification:) name:UIWindowDidBecomeVisibleNotification object:nil];
-    [center addObserver:self selector:@selector(handleWindowNotification:) name:UIWindowDidBecomeKeyNotification object:nil];
-    [center addObserver:self selector:@selector(handleWindowNotification:) name:UIApplicationDidBecomeActiveNotification object:nil];
-
-    [self ensureBannerOnAllWindows];
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self ensureBannerOnAllWindows];
-    });
++ (void)start {
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(onNotify:) name:UIWindowDidBecomeVisibleNotification object:nil];
+    [nc addObserver:self selector:@selector(onNotify:) name:UIWindowDidBecomeKeyNotification object:nil];
+    [nc addObserver:self selector:@selector(onNotify:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [self attachToAllWindows];
 }
 
 @end
 
-%hook UIWindow
-
-- (instancetype)initWithFrame:(CGRect)frame {
-    UIWindow *window = %orig;
-    [ModGlobalBannerManager ensureBannerOnWindow:window];
-    return window;
+static UIWindow *Mod_initWithFrame(UIWindow *self, SEL _cmd, CGRect frame) {
+    UIWindow *(*orig)(id, SEL, CGRect) = (void *)gOrigInitWithFrame;
+    UIWindow *w = orig ? orig(self, _cmd, frame) : self;
+    [ModRuntimeBanner attachToWindow:w];
+    return w;
 }
 
-- (instancetype)initWithWindowScene:(UIWindowScene *)windowScene API_AVAILABLE(ios(13.0)) {
-    UIWindow *window = %orig;
-    [ModGlobalBannerManager ensureBannerOnWindow:window];
-    return window;
+static UIWindow *Mod_initWithScene(UIWindow *self, SEL _cmd, id scene) {
+    UIWindow *(*orig)(id, SEL, id) = (void *)gOrigInitWithScene;
+    UIWindow *w = orig ? orig(self, _cmd, scene) : self;
+    [ModRuntimeBanner attachToWindow:w];
+    return w;
 }
 
-- (void)makeKeyAndVisible {
-    %orig;
-    [ModGlobalBannerManager ensureBannerOnWindow:self];
+static void Mod_makeKeyAndVisible(UIWindow *self, SEL _cmd) {
+    void (*orig)(id, SEL) = (void *)gOrigMakeKeyAndVisible;
+    if (orig) orig(self, _cmd);
+    [ModRuntimeBanner attachToWindow:self];
 }
 
-- (void)becomeKeyWindow {
-    %orig;
-    [ModGlobalBannerManager ensureBannerOnWindow:self];
+static void Mod_becomeKeyWindow(UIWindow *self, SEL _cmd) {
+    void (*orig)(id, SEL) = (void *)gOrigBecomeKeyWindow;
+    if (orig) orig(self, _cmd);
+    [ModRuntimeBanner attachToWindow:self];
 }
 
-- (void)setHidden:(BOOL)hidden {
-    %orig;
+static void Mod_setHidden(UIWindow *self, SEL _cmd, BOOL hidden) {
+    void (*orig)(id, SEL, BOOL) = (void *)gOrigSetHidden;
+    if (orig) orig(self, _cmd, hidden);
     if (!hidden) {
-        [ModGlobalBannerManager ensureBannerOnWindow:self];
+        [ModRuntimeBanner attachToWindow:self];
     }
 }
 
-- (void)didAddSubview:(UIView *)subview {
-    %orig;
+static void Mod_didAddSubview(UIWindow *self, SEL _cmd, UIView *subview) {
+    void (*orig)(id, SEL, UIView *) = (void *)gOrigDidAddSubview;
+    if (orig) orig(self, _cmd, subview);
     if (subview.tag != kModBannerTag) {
         UIView *banner = [self viewWithTag:kModBannerTag];
         if (banner) {
@@ -181,10 +186,24 @@ static NSInteger const kModBannerTag = 987654;
     }
 }
 
-%end
+static void ModReplaceSelector(Class cls, SEL sel, IMP replacement, IMP *outOrig) {
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return;
+    *outOrig = method_getImplementation(m);
+    method_setImplementation(m, replacement);
+}
 
-%ctor {
-    NSLog(@"[my-mod] Global mod.xm loaded");
-    %init;
-    [ModGlobalBannerManager startObserving];
+__attribute__((constructor))
+static void ModInitEntry(void) {
+    Class winCls = [UIWindow class];
+    ModReplaceSelector(winCls, @selector(initWithFrame:), (IMP)Mod_initWithFrame, &gOrigInitWithFrame);
+    ModReplaceSelector(winCls, @selector(initWithWindowScene:), (IMP)Mod_initWithScene, &gOrigInitWithScene);
+    ModReplaceSelector(winCls, @selector(makeKeyAndVisible), (IMP)Mod_makeKeyAndVisible, &gOrigMakeKeyAndVisible);
+    ModReplaceSelector(winCls, @selector(becomeKeyWindow), (IMP)Mod_becomeKeyWindow, &gOrigBecomeKeyWindow);
+    ModReplaceSelector(winCls, @selector(setHidden:), (IMP)Mod_setHidden, &gOrigSetHidden);
+    ModReplaceSelector(winCls, @selector(didAddSubview:), (IMP)Mod_didAddSubview, &gOrigDidAddSubview);
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [ModRuntimeBanner start];
+    });
 }
